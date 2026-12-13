@@ -79,6 +79,12 @@ svg .blab{font-weight:600;font-size:14px}
 .on .plate-img img{transform:none;transition:transform 2s cubic-bezier(.2,.8,.2,1) var(--b)}
 .plate figcaption{font:400 17px/1.35 'Instrument Sans',sans-serif;color:var(--ink);max-width:100%}
 .plate figcaption i{font:italic 400 19px 'Newsreader',serif;color:var(--ink)}
+
+/* Mobile and tablet viewport: preserve the 1600 × 900 slide canvas. */
+html.deck-touch,html.deck-touch body{position:fixed;inset:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:none}
+html.deck-touch body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.deck-touch #mobile-viewport{position:fixed;inset:0;overflow:hidden;overscroll-behavior:none;touch-action:none;-webkit-tap-highlight-color:transparent}
+.deck-touch .ui{display:none}
 </style></head><body>
 <div id="stage">
 <section class="slide show" id="s1">
@@ -299,8 +305,51 @@ svg .blab{font-weight:600;font-size:14px}
 <script>
 const stage=document.getElementById('stage'),slides=[...document.querySelectorAll('.slide')],count=document.getElementById('count'),ink=document.getElementById('ink');
 const reduce=false;
-const fit=()=>stage.style.transform=`translate(-50%,-50%) scale(${Math.min(innerWidth/1600,innerHeight/900)})`;
-addEventListener('resize',fit);fit();
+// Phones and tablets use a landscape presentation viewport, even when the OS is portrait.
+const mobileDeck=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+ || (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
+ || (navigator.maxTouchPoints>0&&matchMedia('(pointer: coarse) and (hover: none)').matches);
+let mobileViewport=null, portraitDeck=false;
+if(mobileDeck){
+ document.documentElement.classList.add('deck-touch');
+ document.querySelector('meta[name="viewport"]').setAttribute('content','width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no');
+ mobileViewport=document.createElement('div');mobileViewport.id='mobile-viewport';
+ stage.before(mobileViewport);mobileViewport.appendChild(stage);
+}
+const fit=()=>{
+ if(!mobileDeck){
+  stage.style.transform=`translate(-50%,-50%) scale(${Math.min(innerWidth/1600,innerHeight/900)})`;
+  return;
+ }
+ const vv=window.visualViewport;
+ const w=vv?vv.width:innerWidth,h=vv?vv.height:innerHeight;
+ if(w<=0||h<=0)return;
+ mobileViewport.style.left=(vv?vv.offsetLeft:0)+'px';mobileViewport.style.top=(vv?vv.offsetTop:0)+'px';
+ mobileViewport.style.width=w+'px';mobileViewport.style.height=h+'px';
+ portraitDeck=h>w;
+ const scale=portraitDeck?Math.min(h/1600,w/900):Math.min(w/1600,h/900);
+ stage.style.transform='translate(-50%,-50%) rotate('+(portraitDeck?90:0)+'deg) scale('+scale+')';
+};
+if(mobileDeck){
+ let resizeFrame=0,resizeTimer=0,resizeTail=0;
+ const settleFit=()=>{
+  fit();
+  cancelAnimationFrame(resizeFrame);
+  resizeFrame=requestAnimationFrame(fit);
+  clearTimeout(resizeTimer);clearTimeout(resizeTail);
+  // Some mobile browsers report their final visual viewport after orientationchange.
+  resizeTimer=setTimeout(fit,120);resizeTail=setTimeout(fit,350);
+ };
+ addEventListener('resize',settleFit);
+ window.visualViewport?.addEventListener('resize',settleFit);
+ window.visualViewport?.addEventListener('scroll',settleFit);
+ addEventListener('orientationchange',settleFit);
+ addEventListener('pageshow',settleFit);
+ if(typeof ResizeObserver==='function')new ResizeObserver(settleFit).observe(document.documentElement);
+ settleFit();
+}else{
+ addEventListener('resize',fit);fit();
+}
 const E=t=>1-Math.pow(1-t,3);let tok=0;
 function tween(dur,delay,fn,my){const t0=performance.now()+delay;(function f(t){if(my!==tok)return;const p=reduce?1:Math.min(1,Math.max(0,(t-t0)/dur));fn(p);if(p<1)requestAnimationFrame(f)})(performance.now())}
 const tear=document.getElementById('tear');
@@ -362,7 +411,23 @@ document.getElementById('fs').onclick=()=>document.fullscreenElement?document.ex
 addEventListener('keydown',e=>{if(['ArrowRight','ArrowDown','PageDown',' ','Enter'].includes(e.key)){e.preventDefault();next()}
  else if(['ArrowLeft','ArrowUp','PageUp','Backspace'].includes(e.key)){e.preventDefault();prev()}else if(e.key==='f'||e.key==='F')document.getElementById('fs').click();else if(e.key==='Home')go(0);else if(e.key==='End')go(slides.length-1)});
 let wl=0;addEventListener('wheel',e=>{if(Date.now()-wl<1400||Math.abs(e.deltaY)<20)return;wl=Date.now();e.deltaY>0?next():prev()},{passive:true});
-let tx=null;addEventListener('touchstart',e=>tx=e.touches[0].clientX,{passive:true});addEventListener('touchend',e=>{if(tx===null)return;const d=e.changedTouches[0].clientX-tx;if(Math.abs(d)>50)d<0?next():prev();tx=null});
+if(mobileDeck){
+ let start=null,dragged=false;
+ mobileViewport.addEventListener('pointerdown',e=>{start={x:e.clientX,y:e.clientY,id:e.pointerId};dragged=false;},{passive:true});
+ mobileViewport.addEventListener('pointermove',e=>{
+  if(start&&e.pointerId===start.id&&Math.hypot(e.clientX-start.x,e.clientY-start.y)>18)dragged=true;
+ },{passive:true});
+ mobileViewport.addEventListener('pointercancel',()=>{start=null;dragged=true;},{passive:true});
+ mobileViewport.addEventListener('click',e=>{
+  e.preventDefault();e.stopPropagation();
+  if(dragged){start=null;dragged=false;return}
+  const box=mobileViewport.getBoundingClientRect();
+  const forward=portraitDeck?e.clientY>=box.top+box.height/2:e.clientX>=box.left+box.width/2;
+  forward?next():prev();start=null;
+ },true);
+}else{
+ let tx=null;addEventListener('touchstart',e=>tx=e.touches[0].clientX,{passive:true});addEventListener('touchend',e=>{if(tx===null)return;const d=e.changedTouches[0].clientX-tx;if(Math.abs(d)>50)d<0?next():prev();tx=null});
+}
 let mt;const show=()=>{document.body.classList.add('moved');clearTimeout(mt);mt=setTimeout(()=>document.body.classList.remove('moved'),2600)};
 addEventListener('mousemove',show);show();
 setTimeout(()=>enter(slides[0]),300);
